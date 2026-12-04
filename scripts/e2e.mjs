@@ -18,6 +18,7 @@
  */
 import { chromium } from 'playwright';
 import { createHash } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
 
 /** Mirrors orderLookupKey() in src/lib/orderLookup.ts. */
 function lookupKey(orderNumber, phone) {
@@ -26,7 +27,34 @@ function lookupKey(orderNumber, phone) {
 }
 
 const BASE = 'http://127.0.0.1:5199/';
-const CHROME = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+/**
+ * Chromium, wherever this container keeps it.
+ *
+ * The build number used to be written in here, and the container was rebuilt
+ * with a newer one: the whole suite stopped at "executable doesn't exist",
+ * which looks like a broken test rather than a moved file. Playwright's own
+ * default is no better -- a freshly installed `playwright` wants the build it
+ * shipped with, not the one that is here.
+ *
+ * `/opt/pw-browsers/chromium` is a symlink the image maintains to whichever
+ * build it has; the glob is the fallback if that ever goes away.
+ */
+function findChromium() {
+  const root = process.env.PLAYWRIGHT_BROWSERS_PATH || '/opt/pw-browsers';
+  const stable = `${root}/chromium`;
+  if (existsSync(stable)) return stable;
+  const build = readdirSync(root)
+    .filter((d) => /^chromium-\d+$/.test(d))
+    .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))[0];
+  if (!build) throw new Error(`No Chromium under ${root}`);
+  for (const dir of ['chrome-linux64', 'chrome-linux']) {
+    const exe = `${root}/${build}/${dir}/chrome`;
+    if (existsSync(exe)) return exe;
+  }
+  throw new Error(`Found ${build} under ${root} but no chrome binary in it`);
+}
+
+const CHROME = findChromium();
 const OWNER = { email: 'shivaminfotech89@gmail.com', password: 'test-password-123' };
 const PROJECT = 'ovenglowdelights-9423a';
 const SHOTS = process.env.SHOT_DIR ?? '/tmp';
@@ -552,6 +580,20 @@ await seedDoc('banners/e2e-hero-offer', {
   sortOrder: { integerValue: '3' },
 });
 
+// A slide that advertises free delivery by reference rather than by writing
+// the figure out, so changing the threshold can be checked against it.
+await seedDoc('banners/e2e-hero-delivery', {
+  slot: { stringValue: 'hero' },
+  title: { stringValue: 'Delivered across the city' },
+  subtitle: { stringValue: 'By our own rider.' },
+  buttonText: { stringValue: 'See the menu' },
+  offerKind: { stringValue: 'delivery' },
+  image: { stringValue: '' },
+  linkedCategory: { nullValue: null },
+  isActive: { booleanValue: true },
+  sortOrder: { integerValue: '5' },
+});
+
 // And one with no offer at all, which is an ordinary slide now.
 await seedDoc('banners/e2e-hero-empty', {
   slot: { stringValue: 'hero' },
@@ -707,6 +749,32 @@ const photoPainted = await buyer.page.evaluate(() => {
   );
 });
 check('a slide with a photo paints it behind the words', photoPainted);
+
+/**
+ * A figure the shop set is the figure the banner prints.
+ *
+ * The slide that shipped with the shop wrote "over ₹499" into its text, so
+ * changing the threshold in Settings changed what the checkout charged and
+ * left the banner advertising the old number -- the shape of "I set one amount
+ * and the hero shows another". A delivery slide reads Settings every time it
+ * renders, so the two cannot drift.
+ */
+await seedDoc('settings/store', { freeDeliveryThreshold: { integerValue: '999' } });
+await buyer.page.waitForTimeout(2500);
+let deliveryText = '';
+for (let i = 0; i < (await dots.count()); i += 1) {
+  await dots.nth(i).click();
+  await buyer.page.waitForTimeout(500);
+  const text = await buyer.page.evaluate(
+    () => document.querySelector('#hero-showcase-banner')?.innerText ?? '',
+  );
+  if (/Delivered across the city/.test(text)) deliveryText = text;
+}
+check(
+  'a slide quotes the threshold the shop set, not one written into it',
+  /₹999/.test(deliveryText) && !/₹499/.test(deliveryText),
+  deliveryText.replace(/\s+/g, ' ').slice(0, 140) || 'the delivery slide was not found',
+);
 
 await dots.nth(0).click();
 await buyer.page.waitForTimeout(600);

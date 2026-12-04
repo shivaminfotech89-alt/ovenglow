@@ -208,6 +208,13 @@ export interface Banner {
    */
   body?: string;
   /**
+   * Which of the three kinds of offer this slide carries.
+   *
+   * Absent on slides written before it existed; `resolveHeroOffer` then reads
+   * the kind from whichever field is filled in.
+   */
+  offerKind?: 'coupon' | 'delivery' | 'text';
+  /**
    * The discount, in the shop's own words: "Flat 100 off your first box".
    *
    * Optional. A hero slide with no offer at all is an ordinary slide -- a

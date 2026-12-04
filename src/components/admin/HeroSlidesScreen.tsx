@@ -1,8 +1,19 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, EyeOff, ImageOff, Pencil, Plus, Tag, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  EyeOff,
+  ImageOff,
+  Pencil,
+  Plus,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { Banner, ProductCategory } from '../../types';
-import { formatRupees } from '../../lib/pricing';
+import { resolveHeroOffer } from '../../lib/heroOffer';
 import { ImageField } from './ImageField';
 import { Drawer, EmptyState, Field, btnGhost, btnPrimary, inputClass, useToast } from './ui';
 
@@ -26,6 +37,7 @@ import { Drawer, EmptyState, Field, btnGhost, btnPrimary, inputClass, useToast }
 const blank = (nextNumber: number): Omit<Banner, 'id'> => ({
   slot: 'hero',
   title: '',
+  offerKind: 'text',
   subtitle: '',
   body: '',
   buttonText: 'See the menu',
@@ -38,7 +50,8 @@ const blank = (nextNumber: number): Omit<Banner, 'id'> => ({
 });
 
 export const HeroSlidesScreen: React.FC = () => {
-  const { banners, categories, coupons, addBanner, updateBanner, deleteBanner } = useStore();
+  const { banners, categories, coupons, storeSettings, addBanner, updateBanner, deleteBanner } =
+    useStore();
   const toast = useToast();
 
   const slides = banners
@@ -58,7 +71,13 @@ export const HeroSlidesScreen: React.FC = () => {
   const startEdit = (slide: Banner) => {
     const { id: _ignored, ...rest } = slide;
     setEditingId(slide.id);
-    setDraft({ ...rest, body: rest.body ?? '', offerText: rest.offerText ?? '', couponCode: rest.couponCode ?? '' });
+    setDraft({
+      ...rest,
+      body: rest.body ?? '',
+      offerText: rest.offerText ?? '',
+      couponCode: rest.couponCode ?? '',
+      offerKind: rest.offerKind ?? (rest.couponCode?.trim() ? 'coupon' : 'text'),
+    });
     setOpen(true);
   };
 
@@ -78,23 +97,9 @@ export const HeroSlidesScreen: React.FC = () => {
     setOpen(false);
   };
 
-  /** What a slide will actually advertise, resolved the way the hero does. */
-  const offerOn = (slide: Banner): string | null => {
-    const coupon = slide.couponCode
-      ? coupons.find((c) => c.code.toUpperCase() === slide.couponCode?.trim().toUpperCase())
-      : undefined;
-    if (coupon) {
-      const amount =
-        coupon.discountType === 'percentage'
-          ? `${coupon.discountValue}% off`
-          : `${formatRupees(coupon.discountValue)} off`;
-      return `${amount} · ${coupon.code}`;
-    }
-    // A code typed here that is not in the coupon table advertises nothing, and
-    // saying so beats a slide that quietly drops its offer on the shop front.
-    if (slide.couponCode?.trim()) return `Unknown code ${slide.couponCode.trim().toUpperCase()}`;
-    return slide.offerText?.trim() || null;
-  };
+  /** Exactly what the shop front will print. Not a second opinion about it. */
+  const offerOn = (slide: Pick<Banner, 'offerKind' | 'couponCode' | 'offerText'>) =>
+    resolveHeroOffer(slide, coupons, storeSettings);
 
   /** Swap a slide's number with its neighbour's, so the buttons move one place. */
   const nudge = (slide: Banner, direction: -1 | 1) => {
@@ -191,10 +196,17 @@ export const HeroSlidesScreen: React.FC = () => {
                   <span className="block truncate text-[11px] text-[#8C766B]">
                     {slide.subtitle || '—'}
                   </span>
-                  {offer && (
+                  {offer.text && (
                     <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-[#E5A93C]/40 bg-[#FDF6E7] px-2 py-0.5 text-[10px] font-semibold text-[#8A5A12]">
                       <Tag className="h-3 w-3" />
-                      {offer}
+                      {offer.text}
+                      {offer.code && <span className="font-mono">· {offer.code}</span>}
+                    </span>
+                  )}
+                  {offer.warning && (
+                    <span className="mt-1 flex items-start gap-1 text-[10px] leading-snug text-amber-700">
+                      <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+                      {offer.warning}
                     </span>
                   )}
                 </div>
@@ -243,8 +255,10 @@ export const HeroSlidesScreen: React.FC = () => {
         <strong className="text-[#5C4033]">Hidden</strong> keeps a slide out of the rotation while
         you finish it. A slide with <strong className="text-[#5C4033]">no photo</strong> gets the
         oven artwork behind it instead. A{' '}
-        <strong className="text-[#5C4033]">coupon code</strong> is quoted at whatever the coupon is
-        worth today, so changing the code changes every slide that advertises it.
+        <strong className="text-[#5C4033]">coupon</strong> is quoted at whatever that coupon is
+        worth today, and <strong className="text-[#5C4033]">free delivery</strong> follows the
+        threshold in Settings. Only “my own words” is typed by hand, and only that can fall out of
+        step with what the shop actually charges.
       </p>
 
       <Drawer
@@ -294,28 +308,119 @@ export const HeroSlidesScreen: React.FC = () => {
             />
           </Field>
 
-          <Field
-            label="Coupon code to advertise"
-            hint="The amount is read from the coupon, so changing its value changes the slide."
-          >
-            <input
-              id="hero-coupon"
-              value={draft.couponCode ?? ''}
-              onChange={(e) => setDraft({ ...draft, couponCode: e.target.value.toUpperCase() })}
-              placeholder="FESTIVE15"
-              className={`${inputClass} font-mono uppercase`}
-            />
+          {/*
+            One question before the fields, so the slide can only advertise one
+            thing. A coupon box and a free-text box side by side is a form where
+            both get filled in and only one of them shows, which is how a banner
+            ends up quoting a figure nobody set today.
+          */}
+          <Field label="What this slide advertises">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['text', 'My own words'],
+                  ['coupon', 'A coupon'],
+                  ['delivery', 'Free delivery'],
+                  ['none', 'Nothing'],
+                ] as const
+              ).map(([kind, label]) => {
+                const picked = (draft.offerKind ?? 'text') === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    id={`hero-offer-kind-${kind}`}
+                    aria-pressed={picked}
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        offerKind: kind === 'none' ? undefined : kind,
+                        ...(kind === 'none' ? { couponCode: '', offerText: '' } : {}),
+                      })
+                    }
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      picked
+                        ? 'border-[#241510] bg-[#241510] text-white'
+                        : 'border-[#E8DFD8] bg-white text-[#5C4033] hover:border-[#8C766B]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </Field>
 
-          <Field label="Or the offer in your own words" hint="Used when there is no coupon code.">
-            <input
-              id="hero-offer"
-              value={draft.offerText ?? ''}
-              onChange={(e) => setDraft({ ...draft, offerText: e.target.value })}
-              placeholder="Free delivery on orders over ₹499"
-              className={inputClass}
-            />
-          </Field>
+          {draft.offerKind === 'coupon' && (
+            <Field
+              label="Which coupon"
+              hint="The amount comes from the coupon, so changing its value changes this slide."
+            >
+              <select
+                id="hero-coupon"
+                value={draft.couponCode ?? ''}
+                onChange={(e) => setDraft({ ...draft, couponCode: e.target.value })}
+                className={inputClass}
+              >
+                <option value="">— pick a code —</option>
+                {coupons.map((c) => (
+                  <option key={c.id} value={c.code}>
+                    {c.code} — {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+
+          {draft.offerKind === 'delivery' && (
+            <p className="rounded-lg border border-[#E8DFD8] bg-[#FAF7F2] px-3 py-2 text-[11px] text-[#6B574E]">
+              The threshold comes from <strong className="text-[#5C4033]">Settings</strong>, so this
+              slide follows it. Change it there and the slide changes with it.
+            </p>
+          )}
+
+          {(draft.offerKind ?? 'text') === 'text' && (
+            <Field label="The offer, in your own words">
+              <input
+                id="hero-offer"
+                value={draft.offerText ?? ''}
+                onChange={(e) => setDraft({ ...draft, offerText: e.target.value })}
+                placeholder="Two for one on brownies"
+                className={inputClass}
+              />
+            </Field>
+          )}
+
+          {/*
+            What the shop front will actually print, as it is typed.
+            
+            This is the answer to "I set one number and the banner shows
+            another": whatever is wrong is visible in the form that caused it,
+            next to the field that caused it, rather than on the website.
+          */}
+          {(() => {
+            const preview = offerOn(draft);
+            if (!preview.text && !preview.warning) return null;
+            return (
+              <div className="space-y-1.5 rounded-lg border border-[#E8DFD8] bg-[#FDF6E7] px-3 py-2">
+                {preview.text && (
+                  <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#8A5A12]">
+                    <Tag className="h-3 w-3 shrink-0" />
+                    <span>
+                      On the shop front: {preview.text}
+                      {preview.code && <span className="font-mono"> · {preview.code}</span>}
+                    </span>
+                  </p>
+                )}
+                {preview.warning && (
+                  <p className="flex items-start gap-1.5 text-[11px] leading-snug text-amber-800">
+                    <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+                    {preview.warning}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-2 gap-3">
             <Field label="Button text">

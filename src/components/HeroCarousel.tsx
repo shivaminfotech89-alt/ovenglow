@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Sparkles, Tag } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { VegMark } from './VegMark';
-import { Banner, Coupon } from '../types';
-import { formatRupees } from '../lib/pricing';
+import { Banner } from '../types';
+import { resolveHeroOffer } from '../lib/heroOffer';
 
 /**
  * The hero, as a carousel the shop writes.
@@ -52,22 +52,6 @@ interface Slide {
   onCta: () => void;
 }
 
-/**
- * What a coupon is worth, said the way a customer would say it.
- *
- * Read from the coupon table rather than typed into the banner, so a slide
- * cannot go on advertising 20% off after the shop has changed it to 10%.
- */
-function describeCoupon(coupon: Coupon): string {
-  const amount =
-    coupon.discountType === 'percentage'
-      ? `${coupon.discountValue}% off`
-      : `${formatRupees(coupon.discountValue)} off`;
-  return coupon.minPurchase > 0
-    ? `${amount} on orders over ${formatRupees(coupon.minPurchase)}`
-    : amount;
-}
-
 export const HeroCarousel: React.FC = () => {
   const { banners, coupons, storeSettings, setActiveTab, setSelectedCategory, products } =
     useStore();
@@ -84,21 +68,17 @@ export const HeroCarousel: React.FC = () => {
       .filter((b: Banner) => b.slot === 'hero' && b.isActive)
       .sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title))
       .map((b: Banner): Slide => {
-        // Read from the coupon table rather than typed into the slide, so a
-        // slide cannot go on advertising 20% off after the code has been
-        // changed to 10%.
-        const coupon = b.couponCode
-          ? coupons.find((c) => c.code.toUpperCase() === b.couponCode?.trim().toUpperCase())
-          : undefined;
-        const offer = coupon ? describeCoupon(coupon) : b.offerText?.trim();
+        // Worked out in one place, shared with the admin's preview of it, so
+        // the two cannot disagree about what this slide says.
+        const { text: offer, code } = resolveHeroOffer(b, coupons, storeSettings);
         return {
           key: b.id,
           eyebrow: offer ? 'Offer on now' : `Baked fresh daily in ${storeSettings.city}`,
           title: b.title,
           accent: b.subtitle,
           body: b.body,
-          offer,
-          code: offer ? coupon?.code ?? b.couponCode?.trim().toUpperCase() : undefined,
+          offer: offer ?? undefined,
+          code,
           photo: b.image?.trim() || undefined,
           cta: b.buttonText || 'See the menu',
           onCta: () => goToMenu(b.linkedCategory),
@@ -122,7 +102,7 @@ export const HeroCarousel: React.FC = () => {
         onCta: () => goToMenu(),
       },
     ];
-  }, [banners, coupons, storeSettings.city, goToMenu]);
+  }, [banners, coupons, storeSettings, goToMenu]);
 
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);

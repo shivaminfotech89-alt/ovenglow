@@ -19,6 +19,7 @@ export const INITIAL_BANNERS: Banner[] = [
     buttonText: 'Shop the offer',
     // Quoted from the coupon table rather than written out, so changing the
     // code's value changes the slide with it.
+    offerKind: 'coupon',
     couponCode: 'FESTIVE15',
     image: '',
     linkedCategory: 'premium-chocolate',
@@ -31,7 +32,10 @@ export const INITIAL_BANNERS: Banner[] = [
     title: 'Free delivery across Ahmedabad',
     subtitle: 'On every order over the free-delivery threshold.',
     buttonText: 'Browse the menu',
-    offerText: 'Free delivery on orders over ₹499',
+    // Not the figure itself. This slide said "over ₹499" in plain text, so
+    // changing the threshold in Settings changed the checkout and left the
+    // banner advertising the old number.
+    offerKind: 'delivery',
     image: '',
     linkedCategory: 'celebration-cakes',
     isActive: true,
